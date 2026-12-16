@@ -92,10 +92,10 @@ internal class SipSorceryLine : IIvrBaseLine, IIvrLineManagement
         {
             _logger.LogDebug("OnDtmfTone - {byte},{int}", aByte, aInt);
 
-            _digitPressed = true;
-            _voipMediaSession?.AudioExtrasSource.CancelSendAudioFromStream();
             lock (_lockObject)
             {
+                _digitPressed = true;
+                _voipMediaSession?.AudioExtrasSource.CancelSendAudioFromStream();
                 switch (aByte)
                 {
                     case 10:
@@ -438,31 +438,34 @@ internal class SipSorceryLine : IIvrBaseLine, IIvrLineManagement
         }
 
         _logger.LogDebug("{method}({digits}, {terminators})", nameof(GetDigits), numberOfDigits, terminators);
-        if (_digitBuffer.Length != 0)
+        lock (_lockObject)
         {
-            // we need to deal with whatever is in the buffer already
-            var result = GetUpToAndIncludingTerminator(numberOfDigits, terminators);
-            if (result != "")
+            if (_digitBuffer.Length != 0)
             {
-                // if there is anything left, set _digitPressed to true, otherwise set it tp false
-                _digitPressed = _digitBuffer.Length > 0;
-                _logger.LogDebug("{method}({digits}, {terminators}) - returning {result}", 
-                    nameof(GetDigits), numberOfDigits, terminators, result);
-                return result;
+                // we need to deal with whatever is in the buffer already
+                var result = GetUpToAndIncludingTerminator(numberOfDigits, terminators);
+                if (result != "")
+                {
+                    _digitPressed = _digitBuffer.Length > 0;
+                    SetLastTerminator(result, terminators);
+                    _logger.LogDebug("{method}({digits}, {terminators}) - returning {result}",
+                        nameof(GetDigits), numberOfDigits, terminators, result);
+                    return result;
+                }
             }
-        }
 
-            
-        _keypressSemaphore.Setup( numberOfDigits, terminators);
+            _keypressSemaphore.Setup(numberOfDigits, terminators, _digitBuffer);
+        }
 
         if (interDigitTimeoutMilliseconds == 0) interDigitTimeoutMilliseconds = _voiceProperties.DigitsTimeoutInMilli;
 
         _logger.LogDebug("_semaphore inter-digit timeout is {} milliseconds", interDigitTimeoutMilliseconds);
 
+        string? answer = null;
         try
         {
             // handles inter-digit timeout
-            var answer = await waitForDigitsFunc(interDigitTimeoutMilliseconds);
+            answer = await waitForDigitsFunc(interDigitTimeoutMilliseconds);
             SetLastTerminator(answer, terminators);
             return answer;
         }
@@ -479,9 +482,23 @@ internal class SipSorceryLine : IIvrBaseLine, IIvrLineManagement
         finally
         {
             // reset for next time
-            _keypressSemaphore.Teardown();
-            _digitPressed = false;
-            FlushDigitBuffer();
+            lock (_lockObject)
+            {
+                _keypressSemaphore.Teardown();
+                if (answer == null)
+                {
+                    FlushDigitBuffer();
+                }
+                else
+                {
+                    var collectedDigits = answer.EndsWith('t') ? answer.Substring(0, answer.Length - 1) : answer;
+                    if (_digitBuffer.StartsWith(collectedDigits, StringComparison.Ordinal))
+                    {
+                        _digitBuffer = _digitBuffer.Substring(collectedDigits.Length);
+                    }
+                    _digitPressed = _digitBuffer.Length > 0;
+                }
+            }
         }
     }
     

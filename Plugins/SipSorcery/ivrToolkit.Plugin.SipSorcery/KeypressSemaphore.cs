@@ -76,14 +76,14 @@ public class KeypressSemaphore
             {
                 // detect max digits or a terminator
                 var count = 0;
-                var span = _buffer.ToArray();
-                foreach (var c in span)
+                var buffer = _buffer;
+                foreach (var c in buffer)
                 {
                     count++;
                     if (count == _maxDigits || _terminators.Contains(c))
                     {
-                        _logger.LogDebug("{method}({buffer}) - wakey wakey!", nameof(WaitForDigitsInternalAsync), _buffer);
-                        return _buffer;
+                        _logger.LogDebug("{method}({buffer}) - wakey wakey!", nameof(WaitForDigitsInternalAsync), buffer);
+                        return buffer.Substring(0, count);
                     }
                 }
                 // did not find a terminator and did not hit the number of digits required
@@ -96,8 +96,7 @@ public class KeypressSemaphore
                 if (_terminators.Contains('t'))
                 {
                     // inter digit timeout acts like a terminator
-                    _buffer += 't';
-                    return _buffer;
+                    return _buffer + 't';
                 }
                 throw new GetDigitsTimeoutException();
             }
@@ -108,12 +107,18 @@ public class KeypressSemaphore
     
     public void Setup(int maxDigits, string terminators)
     {
+        Setup(maxDigits, terminators, string.Empty);
+    }
+
+    internal void Setup(int maxDigits, string terminators, string initialBuffer)
+    {
         _logger.LogDebug("{method}({max}, {terminators})", nameof(Setup), maxDigits, terminators);
         _semaphoreSlim?.Dispose();
-        _semaphoreSlim = new SemaphoreSlim(0, 1);
+        _semaphoreSlim = new SemaphoreSlim(0);
         _cts = new CancellationTokenSource();
         _maxDigits = maxDigits;
         _terminators = terminators;
+        _buffer = initialBuffer;
     }
 
     public void Teardown()
